@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CA Mastery - Interactive Quiz</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .glass { background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.2); }
+        .correct { background-color: #dcfce7; border-color: #22c55e; color: #166534; }
+        .wrong { background-color: #fee2e2; border-color: #ef4444; color: #991b1b; }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <header class="max-w-4xl mx-auto mb-8 flex justify-between items-center">
+        <div>
+            <h1 class="text-3xl font-bold text-slate-800">CA Prep Analyzer</h1>
+            <p id="countdown" class="text-sm text-red-600 font-semibold"></p>
+        </div>
+        <button onclick="toggleHistory()" class="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm hover:bg-slate-700 transition">History</button>
+    </header>
+
+    <main class="max-w-4xl mx-auto">
+        <div id="upload-zone" class="glass rounded-2xl p-12 text-center border-2 border-dashed border-slate-300 hover:border-blue-500 transition cursor-pointer mb-8">
+            <input type="file" id="csv-file" accept=".csv" class="hidden" onchange="handleFileUpload(event)">
+            <label for="csv-file" class="cursor-pointer">
+                <i data-lucide="upload-cloud" class="mx-auto w-12 h-12 text-slate-400 mb-4"></i>
+                <p class="text-lg font-medium text-slate-700">Drop your Quiz CSV here or <span class="text-blue-600">Browse</span></p>
+                <p class="text-sm text-slate-500 mt-2">Compatible with your: id, question, options, correct_option, categories format</p>
+            </label>
+        </div>
+
+        <div id="quiz-container" class="hidden space-y-6">
+            <div class="flex justify-between items-center bg-white p-4 rounded-xl shadow-sm">
+                <div class="flex flex-col">
+                    <span id="quiz-meta" class="text-xs font-bold text-slate-400 uppercase tracking-widest"></span>
+                    <span id="question-count" class="text-slate-700 font-semibold">Question 1 of 0</span>
+                </div>
+                <div id="timer" class="text-2xl font-mono font-bold text-blue-600">00:00</div>
+            </div>
+
+            <div class="glass p-8 rounded-2xl shadow-xl">
+                <h2 id="question-text" class="text-xl font-semibold text-slate-800 mb-8 leading-relaxed"></h2>
+                <div id="options-container" class="grid gap-4"></div>
+                <div id="explanation-box" class="hidden mt-6 p-4 rounded-lg bg-blue-50 border border-blue-200 text-sm text-blue-800"></div>
+                <div class="mt-8 flex justify-end">
+                    <button id="next-btn" onclick="nextQuestion()" class="hidden bg-blue-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-blue-700 transition">Next Question</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="history-container" class="hidden glass rounded-2xl p-8 shadow-xl">
+            <h2 class="text-2xl font-bold mb-6">Attempt History</h2>
+            <div id="history-list" class="space-y-4"></div>
+            <button onclick="toggleHistory()" class="mt-8 text-slate-500 underline">Back to Home</button>
+        </div>
+    </main>
+
+    <script>
+        // --- CONFIG & STATE ---
+        let questions = [];
+        let currentIndex = 0;
+        let score = 0;
+        let timerInterval;
+        let secondsElapsed = 0;
+        let attemptHistory = JSON.parse(localStorage.getItem('ca_quiz_history')) || [];
+
+        // Exam Date: May 2, 2026
+        const examDate = new Date('2026-05-02');
+        function updateCountdown() {
+            const now = new Date();
+            const diff = examDate - now;
+            const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+            document.getElementById('countdown').innerText = `${days} days until May exams`;
+        }
+        updateCountdown();
+
+        // --- FILE HANDLING ---
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            Papa.parse(file, {
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    questions = shuffle(results.data);
+                    startQuiz();
+                }
+            });
+        }
+
+        function shuffle(array) {
+            return array.sort(() => Math.random() - 0.5);
+        }
+
+        // --- QUIZ LOGIC ---
+        function startQuiz() {
+            document.getElementById('upload-zone').classList.add('hidden');
+            document.getElementById('quiz-container').classList.remove('hidden');
+            currentIndex = 0;
+            score = 0;
+            secondsElapsed = 0;
+            showQuestion();
+            startTimer();
+        }
+
+        function showQuestion() {
+            const q = questions[currentIndex];
+            document.getElementById('question-count').innerText = `Question ${currentIndex + 1} of ${questions.length}`;
+            document.getElementById('quiz-meta').innerText = `${q.category3} | ${q.category2} | ${q.difficulty}`;
+            document.getElementById('question-text').innerText = q.question;
+            document.getElementById('explanation-box').classList.add('hidden');
+            document.getElementById('next-btn').classList.add('hidden');
+
+            const options = [
+                { key: 'A', text: q.option_a },
+                { key: 'B', text: q.option_b },
+                { key: 'C', text: q.option_c },
+                { key: 'D', text: q.option_d }
+            ];
+
+            const container = document.getElementById('options-container');
+            container.innerHTML = '';
+            
+            options.forEach(opt => {
+                const btn = document.createElement('button');
+                btn.className = "w-full p-4 text-left border-2 border-slate-200 rounded-xl hover:border-blue-400 hover:bg-blue-50 transition font-medium flex justify-between items-center group";
+                btn.innerHTML = `<span>${opt.text}</span><span class='text-slate-400 group-hover:text-blue-500 font-bold'>${opt.key}</span>`;
+                btn.onclick = () => checkAnswer(opt.key, q.correct_option, btn);
+                container.appendChild(btn);
+            });
+        }
+
+        function checkAnswer(selected, correct, btn) {
+            const buttons = document.querySelectorAll('#options-container button');
+            buttons.forEach(b => b.disabled = true);
+
+            const explanation = questions[currentIndex].explanation;
+            const explanationBox = document.getElementById('explanation-box');
+            
+            if (selected === correct) {
+                btn.classList.add('correct');
+                score++;
+            } else {
+                btn.classList.add('wrong');
+                // Highlight correct one
+                buttons.forEach(b => {
+                    if (b.innerText.endsWith(correct)) b.classList.add('correct');
+                });
+            }
+
+            if (explanation) {
+                explanationBox.innerHTML = `<strong>Explanation:</strong> ${explanation}`;
+                explanationBox.classList.remove('hidden');
+            }
+            document.getElementById('next-btn').classList.remove('hidden');
+        }
+
+        function nextQuestion() {
+            currentIndex++;
+            if (currentIndex < questions.length) {
+                showQuestion();
+            } else {
+                finishQuiz();
+            }
+        }
+
+        // --- TIMER & HISTORY ---
+        function startTimer() {
+            timerInterval = setInterval(() => {
+                secondsElapsed++;
+                const mins = Math.floor(secondsElapsed / 60).toString().padStart(2, '0');
+                const secs = (secondsElapsed % 60).toString().padStart(2, '0');
+                document.getElementById('timer').innerText = `${mins}:${secs}`;
+            }, 1000);
+        }
+
+        function finishQuiz() {
+            clearInterval(timerInterval);
+            const percentage = Math.round((score / questions.length) * 100);
+            const attempt = {
+                date: new Date().toLocaleDateString(),
+                subject: questions[0].category3 || 'General',
+                score: `${score}/${questions.length}`,
+                percent: percentage
+            };
+            attemptHistory.unshift(attempt);
+            localStorage.setItem('ca_quiz_history', JSON.stringify(attemptHistory));
+            alert(`Quiz Complete! Your Score: ${score}/${questions.length} (${percentage}%)`);
+            location.reload(); // Returns to upload screen
+        }
+
+        function toggleHistory() {
+            const home = document.getElementById('upload-zone');
+            const quiz = document.getElementById('quiz-container');
+            const history = document.getElementById('history-container');
+            
+            home.classList.add('hidden');
+            quiz.classList.add('hidden');
+            history.classList.toggle('hidden');
+
+            const list = document.getElementById('history-list');
+            list.innerHTML = attemptHistory.map(item => `
+                <div class="bg-white p-4 rounded-xl shadow-sm flex justify-between items-center border-l-4 border-blue-500">
+                    <div>
+                        <p class="font-bold text-slate-800">${item.subject}</p>
+                        <p class="text-xs text-slate-500">${item.date}</p>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-lg font-bold text-blue-600">${item.score}</p>
+                        <p class="text-xs font-semibold ${item.percent >= 80 ? 'text-green-500' : 'text-orange-500'}">${item.percent}% Accuracy</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        lucide.createIcons();
+    </script>
+</body>
+</html>
